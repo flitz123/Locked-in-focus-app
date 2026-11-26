@@ -3,13 +3,14 @@ pub mod matcher;
 pub mod models;
 pub mod platform;
 pub mod scanner;
+pub mod website_bridge;
 
 use focus_manager::{FocusManager, UiBridge};
 use models::{
     ActionResult, AppFileResult, AppInfo, AppLists, ApprovalRequestPayload, ApprovalResult,
     DesktopNotificationPayload, FocusSettings, FocusUpdatePayload, ManualAppResult, ScanResult,
     SessionStartSettings, SessionStatus, SessionSummary, SessionUpdatePayload, SettingsResult,
-    StartSessionResult, StopSessionResult,
+    StartSessionResult, StopSessionResult, WebsiteBridgeStatus,
 };
 use platform::{PlatformBackend, SystemPlatform};
 use std::path::PathBuf;
@@ -80,6 +81,7 @@ impl UiBridge for TauriUiBridge {
 
 pub struct AppState {
     pub focus_manager: Arc<Mutex<FocusManager>>,
+    pub website_bridge_available: bool,
 }
 
 fn spawn_monitoring_loop(
@@ -202,6 +204,49 @@ async fn get_app_lists(state: State<'_, AppState>) -> Result<AppLists, String> {
 }
 
 #[tauri::command]
+async fn add_blocked_website(
+    state: State<'_, AppState>,
+    website_url: String,
+) -> Result<ActionResult, String> {
+    let mut guard = state.focus_manager.lock().await;
+    Ok(guard.add_blocked_website(&website_url))
+}
+
+#[tauri::command]
+async fn remove_blocked_website(
+    state: State<'_, AppState>,
+    website_url: String,
+) -> Result<ActionResult, String> {
+    let mut guard = state.focus_manager.lock().await;
+    Ok(guard.remove_blocked_website(&website_url))
+}
+
+#[tauri::command]
+async fn get_website_bridge_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<WebsiteBridgeStatus, String> {
+    let packaged_path = app
+        .path()
+        .resource_dir()
+        .map_err(|error| error.to_string())?
+        .join("browser-extension");
+    let extension_path = if packaged_path.is_dir() {
+        packaged_path
+    } else {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("browser-extension")
+    };
+    Ok(WebsiteBridgeStatus {
+        available: state.website_bridge_available,
+        endpoint: website_bridge::WEBSITE_BRIDGE_ENDPOINT.to_string(),
+        extension_path: extension_path.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
 async fn add_app_manually(
     state: State<'_, AppState>,
     app_name: String,
@@ -228,10 +273,8 @@ async fn add_app_from_file(
     file_path: String,
     category: Option<String>,
 ) -> Result<AppFileResult, String> {
-    let guard = state.focus_manager.lock().await;
-    Ok(guard
-        .scanner
-        .add_app_from_file(&file_path, category.as_deref().unwrap_or("selected")))
+    let mut guard = state.focus_manager.lock().await;
+    Ok(guard.add_app_from_file(&file_path, category.as_deref().unwrap_or("selected")))
 }
 
 #[tauri::command]
@@ -327,7 +370,10 @@ async fn show_open_dialog(
     #[cfg(target_os = "linux")]
     {
         builder = builder
-            .add_filter("Applications & Desktop Entries", &["desktop", "AppImage", "sh"])
+            .add_filter(
+                "Applications & Desktop Entries",
+                &["desktop", "AppImage", "sh"],
+            )
             .add_filter("All Files", &["*"]);
     }
 
@@ -352,7 +398,11 @@ async fn show_open_dialog(
 }
 
 #[tauri::command]
-async fn export_session_data(app: AppHandle, json_content: String, default_name: String) -> Result<ActionResult, String> {
+async fn export_session_data(
+    app: AppHandle,
+    json_content: String,
+    default_name: String,
+) -> Result<ActionResult, String> {
     let picked = app
         .dialog()
         .file()
@@ -429,8 +479,17 @@ pub fn run() {
             let auto_start = fm.settings.auto_start;
 
             let shared = Arc::new(Mutex::new(fm));
+            let website_bridge_available =
+                match website_bridge::start_website_bridge(Arc::clone(&shared)) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        false
+                    }
+                };
             app.manage(AppState {
                 focus_manager: Arc::clone(&shared),
+                website_bridge_available,
             });
 
             sync_autostart(&app_handle, auto_start);
@@ -440,15 +499,26 @@ pub fn run() {
                 let fm_clone = Arc::clone(&shared);
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
-                        // Keep the focus app running in the background while a session is active.
-                        let is_active = fm_clone
-                            .try_lock()
-                            .map(|g| g.session_active)
-                            .unwrap_or(false);
-                        if is_active {
-                            api.prevent_close();
-                            let _ = win_clone.minimize();
-                        }
+                        api.prevent_close();
+                        let manager = Arc::clone(&fm_clone);
+                        let closing_window = win_clone.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut guard = manager.lock().await;
+                            if guard.session_active {
+                                let result = guard.stop_session();
+                                if !result.success {
+                                    eprintln!(
+                                        "Could not end the focus session on window close: {}",
+                                        result.error.as_deref().unwrap_or("unknown error")
+                                    );
+                                }
+                            } else {
+                                drop(guard);
+                                if let Err(error) = closing_window.destroy() {
+                                    eprintln!("Could not close the Locked-In window: {error}");
+                                }
+                            }
+                        });
                     }
                 });
             }
@@ -466,6 +536,9 @@ pub fn run() {
             browse_system_apps,
             get_office_apps,
             get_app_lists,
+            add_blocked_website,
+            remove_blocked_website,
+            get_website_bridge_status,
             add_app_manually,
             remove_app,
             add_app_from_file,

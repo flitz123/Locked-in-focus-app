@@ -6,8 +6,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 const OFFICE_KEYWORDS: &[&str] = &[
-    "Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Teams", "Access", "Publisher", "Visio",
-    "Project", "365", "Office", "LibreOffice",
+    "Word",
+    "Excel",
+    "PowerPoint",
+    "Outlook",
+    "OneNote",
+    "Teams",
+    "Access",
+    "Publisher",
+    "Visio",
+    "Project",
+    "365",
+    "Office",
+    "LibreOffice",
 ];
 
 const PRODUCTIVITY_KEYWORDS: &[&str] = &[
@@ -176,11 +187,30 @@ impl AppScanner {
                 let is_mac_bundle = cfg!(target_os = "macos")
                     && meta.is_dir()
                     && file_path.to_lowercase().ends_with(".app");
-                if !meta.is_file() && !is_mac_bundle {
+                let extension = path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let supported_file = if cfg!(target_os = "windows") {
+                    matches!(extension.as_str(), "exe" | "lnk" | "bat" | "cmd")
+                } else if cfg!(target_os = "macos") {
+                    matches!(extension.as_str(), "app" | "command" | "sh")
+                } else if cfg!(target_os = "linux") {
+                    matches!(extension.as_str(), "desktop" | "appimage" | "sh")
+                } else {
+                    false
+                };
+                if (!meta.is_file() && !is_mac_bundle)
+                    || (meta.is_file() && !supported_file)
+                    || (meta.is_dir() && !is_mac_bundle)
+                {
                     return AppFileResult {
                         success: false,
                         app: None,
-                        error: Some("Selected path is not a valid application file".to_string()),
+                        error: Some(
+                            "Selected file is not a supported application type".to_string(),
+                        ),
                     };
                 }
 
@@ -250,9 +280,7 @@ pub fn clean_app_name(name: &str) -> String {
             break;
         }
     }
-    if let Ok(re) =
-        Regex::new(r"(?i)\s*(v?\d+(\.\d+)+|x86|x64|32-bit|64-bit|setup|installer)")
-    {
+    if let Ok(re) = Regex::new(r"(?i)\s*(v?\d+(\.\d+)+|x86|x64|32-bit|64-bit|setup|installer)") {
         clean = re.replace_all(&clean, "").to_string();
     }
     clean.trim().to_string()

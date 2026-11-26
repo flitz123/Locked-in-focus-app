@@ -8,6 +8,7 @@ class FocusAppRenderer {
         this.selectedApps = new Set();
         this.allowedApps = new Set();
         this.blockedApps = new Set();
+        this.blockedWebsites = new Set();
         this.detectedApps = [];
         this.sessionStats = [];
         this.activeCategoryFilter = 'all';
@@ -88,6 +89,16 @@ class FocusAppRenderer {
 
         const packageManagerBtn = document.getElementById('packageManagerBtn');
         if (packageManagerBtn) packageManagerBtn.addEventListener('click', () => this.showPackageManagerModal());
+
+        const addBlockedWebsiteBtn = document.getElementById('addBlockedWebsiteBtn');
+        if (addBlockedWebsiteBtn) addBlockedWebsiteBtn.addEventListener('click', () => this.addBlockedWebsite());
+
+        const blockedWebsiteInput = document.getElementById('blockedWebsiteInput');
+        if (blockedWebsiteInput) {
+            blockedWebsiteInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') this.addBlockedWebsite();
+            });
+        }
 
         // Settings & History Actions
         const saveSettingsBtn = document.getElementById('saveSettingsBtn');
@@ -290,8 +301,19 @@ class FocusAppRenderer {
             this.selectedApps = new Set(appLists.selectedApps || []);
             this.allowedApps = new Set(appLists.allowedApps || []);
             this.blockedApps = new Set(appLists.blockedApps || []);
+            this.blockedWebsites = new Set(appLists.blockedWebsites || []);
 
             this.sessionStats = (await invoke('get_session_stats')) || [];
+            const bridgeStatus = await invoke('get_website_bridge_status');
+            const bridgeStatusEl = document.getElementById('websiteBridgeStatus');
+            if (bridgeStatusEl) {
+                bridgeStatusEl.textContent = bridgeStatus.available
+                    ? `Local browser bridge ready at ${bridgeStatus.endpoint}.`
+                    : `Browser bridge unavailable. Restart Locked-In after closing the process using port 43871.`;
+                bridgeStatusEl.classList.toggle('unavailable', !bridgeStatus.available);
+            }
+            const extensionPathEl = document.getElementById('browserExtensionPath');
+            if (extensionPathEl) extensionPathEl.textContent = bridgeStatus.extensionPath;
 
             const status = await invoke('get_session_status');
             this.sessionActive = !!status.active;
@@ -454,7 +476,10 @@ class FocusAppRenderer {
             if (result.success) {
                 this.sessionActive = false;
                 this.currentSession = null;
-                this.showNotification('Session ended. Summary brief ready!', 'success');
+                this.showNotification(
+                    result.message || 'Session ended. Summary brief ready!',
+                    result.error ? 'warning' : 'success'
+                );
                 this.updateUI();
 
                 if (result.summary) {
@@ -528,6 +553,10 @@ class FocusAppRenderer {
         if (!content) return;
 
         const focusedTime = summary.focusedTime || 0;
+        const selectedAppsTime = summary.selectedAppsTime !== undefined
+            ? summary.selectedAppsTime
+            : focusedTime;
+        const allowedAppsTime = summary.allowedAppsTime || 0;
         const distractedTime = summary.distractedTime || 0;
         const totalDuration = summary.totalDuration || (focusedTime + distractedTime);
         const blockedAttempts = summary.blockedAttempts || 0;
@@ -544,8 +573,12 @@ class FocusAppRenderer {
                     <div class="metric-lbl">Total Session Duration</div>
                 </div>
                 <div class="summary-metric-card">
-                    <div class="metric-val text-success">${this.formatTime(focusedTime)}</div>
+                    <div class="metric-val text-success">${this.formatTime(selectedAppsTime)}</div>
                     <div class="metric-lbl">Time on Selected Apps</div>
+                </div>
+                <div class="summary-metric-card">
+                    <div class="metric-val text-info">${this.formatTime(allowedAppsTime)}</div>
+                    <div class="metric-lbl">Time on Allowed Apps</div>
                 </div>
                 <div class="summary-metric-card">
                     <div class="metric-val text-danger">${this.formatTime(distractedTime)}</div>
@@ -564,7 +597,7 @@ class FocusAppRenderer {
                         <thead>
                             <tr>
                                 <th>Application Name</th>
-                                <th>Attempts Blocked</th>
+                                <th>Attempts</th>
                                 <th>Time Spent Away</th>
                             </tr>
                         </thead>
@@ -580,7 +613,7 @@ class FocusAppRenderer {
                     </table>
                 ` : `
                     <div class="no-apps text-success" style="border-color: rgba(16, 185, 129, 0.3);">
-                        <i class="fas fa-check-circle"></i> Zero distractions! You stayed 100% focused on your selected apps without opening blocked apps.
+                        <i class="fas fa-check-circle"></i> No time on unselected apps was recorded.
                     </div>
                 `}
             </div>
@@ -715,6 +748,7 @@ class FocusAppRenderer {
                 this.selectedApps = new Set(lists.selectedApps || []);
                 this.allowedApps = new Set(lists.allowedApps || []);
                 this.blockedApps = new Set(lists.blockedApps || []);
+                this.blockedWebsites = new Set(lists.blockedWebsites || []);
 
                 this.showNotification(`Added "${appName}" to ${category} applications`, 'success');
                 this.updateUI();
@@ -852,21 +886,39 @@ class FocusAppRenderer {
         const targetCatEl = document.getElementById('uploadTargetCategory');
         const category = targetCatEl ? targetCatEl.value : 'selected';
 
+        let addedCount = 0;
+        const failures = [];
         for (const filePath of this.selectedUploadFiles) {
             try {
                 const res = await invoke('add_app_from_file', { filePath, category });
                 if (res.success && res.app) {
-                    await this.addAppToCategory(res.app.name, category, res.app.type);
+                    addedCount += 1;
                 } else {
-                    const fallbackName = filePath.split(/[/\\]/).pop().replace(/\.[^/.]+$/, '');
-                    await this.addAppToCategory(fallbackName, category, 'File Upload');
+                    failures.push(`${filePath}: ${res.error || 'Invalid application file'}`);
                 }
             } catch (err) {
-                console.warn('Error processing file:', filePath, err);
+                failures.push(`${filePath}: ${err}`);
             }
         }
 
-        this.showNotification(`Added ${this.selectedUploadFiles.length} files to ${category} apps!`, 'success');
+        try {
+            const lists = await invoke('get_app_lists');
+            this.selectedApps = new Set(lists.selectedApps || []);
+            this.allowedApps = new Set(lists.allowedApps || []);
+            this.blockedApps = new Set(lists.blockedApps || []);
+            this.blockedWebsites = new Set(lists.blockedWebsites || []);
+        } catch (error) {
+            this.showNotification(`Could not refresh application lists: ${error}`, 'error');
+        }
+        this.updateUI();
+        if (failures.length > 0) {
+            this.showNotification(
+                `Added ${addedCount} file(s); ${failures.length} could not be added. ${failures[0]}`,
+                'warning'
+            );
+        } else {
+            this.showNotification(`Added ${addedCount} file(s) to ${category} apps.`, 'success');
+        }
         document.getElementById('fileUploadModal').style.display = 'none';
     }
 
@@ -1028,6 +1080,7 @@ class FocusAppRenderer {
         this.renderCategoryList(Array.from(this.selectedApps), 'selectedAppsListManage');
         this.renderCategoryList(Array.from(this.allowedApps), 'allowedAppsList');
         this.renderCategoryList(Array.from(this.blockedApps), 'blockedAppsListManage');
+        this.renderBlockedWebsites();
 
         const selHdr = document.getElementById('selectedAppsCountHeader');
         if (selHdr) selHdr.textContent = `${this.selectedApps.size} apps`;
@@ -1076,6 +1129,74 @@ class FocusAppRenderer {
         });
     }
 
+    renderBlockedWebsites() {
+        const container = document.getElementById('blockedWebsitesList');
+        const count = document.getElementById('blockedWebsitesCount');
+        if (!container) return;
+        if (count) count.textContent = `${this.blockedWebsites.size} sites`;
+
+        const websites = Array.from(this.blockedWebsites).sort((a, b) => a.localeCompare(b));
+        if (websites.length === 0) {
+            container.innerHTML = '<div class="no-apps">No blocked websites</div>';
+            return;
+        }
+
+        container.innerHTML = websites.map(website => `
+            <div class="app-item website-list-item">
+                <div class="app-info"><div class="app-name">${this.escapeHtml(website)}</div></div>
+                <div class="app-actions">
+                    <button class="btn btn-sm btn-outline remove-website-btn" data-website="${this.escapeHtml(website)}" title="Remove website">
+                        <i class="fas fa-trash-alt text-danger"></i>
+                    </button>
+                </div>
+            </div>
+        `).join('');
+
+        container.querySelectorAll('.remove-website-btn').forEach(button => {
+            button.addEventListener('click', () => this.removeBlockedWebsite(button.dataset.website));
+        });
+    }
+
+    async addBlockedWebsite() {
+        const input = document.getElementById('blockedWebsiteInput');
+        const websiteUrl = input ? input.value.trim() : '';
+        if (!websiteUrl) {
+            this.showNotification('Enter a website URL to block.', 'warning');
+            return;
+        }
+
+        try {
+            const result = await invoke('add_blocked_website', { websiteUrl });
+            if (!result.success) {
+                this.showNotification(`Could not block website: ${result.error}`, 'error');
+                return;
+            }
+            const lists = await invoke('get_app_lists');
+            this.blockedWebsites = new Set(lists.blockedWebsites || []);
+            if (input) input.value = '';
+            this.renderBlockedWebsites();
+            this.showNotification(result.message || 'Website added to the blocked list.', 'success');
+        } catch (error) {
+            this.showNotification(`Could not block website: ${error}`, 'error');
+        }
+    }
+
+    async removeBlockedWebsite(websiteUrl) {
+        try {
+            const result = await invoke('remove_blocked_website', { websiteUrl });
+            if (!result.success) {
+                this.showNotification(`Could not remove website: ${result.error}`, 'error');
+                return;
+            }
+            const lists = await invoke('get_app_lists');
+            this.blockedWebsites = new Set(lists.blockedWebsites || []);
+            this.renderBlockedWebsites();
+            this.showNotification('Website removed from the blocked list.', 'success');
+        } catch (error) {
+            this.showNotification(`Could not remove website: ${error}`, 'error');
+        }
+    }
+
     // ==========================================
     // UTILITIES
     // ==========================================
@@ -1098,7 +1219,7 @@ class FocusAppRenderer {
     formatStatus(status) {
         const map = {
             'focused': 'Locked & Focused',
-            'distracted': 'Distracted (Blocked)',
+            'distracted': 'Away from Selected Apps',
             'blocked': 'Blocked App Terminated',
             'inactive': 'Inactive'
         };
@@ -1182,10 +1303,15 @@ class FocusAppRenderer {
     async clearAllData() {
         if (confirm('Are you sure you want to reset and clear all data, lists, and session history?')) {
             try {
-                await invoke('clear_all_data');
+                const result = await invoke('clear_all_data');
+                if (!result.success) {
+                    this.showNotification(`Could not clear data: ${result.error}`, 'error');
+                    return;
+                }
                 this.selectedApps.clear();
                 this.allowedApps.clear();
                 this.blockedApps.clear();
+                this.blockedWebsites.clear();
                 this.sessionStats = [];
                 this.showNotification('All data cleared successfully', 'success');
                 this.updateUI();
@@ -1201,6 +1327,7 @@ class FocusAppRenderer {
             selectedApps: Array.from(this.selectedApps),
             allowedApps: Array.from(this.allowedApps),
             blockedApps: Array.from(this.blockedApps),
+            blockedWebsites: Array.from(this.blockedWebsites),
             sessionStats: this.sessionStats,
             exportedAt: new Date().toISOString()
         };

@@ -489,6 +489,43 @@ body {
     gap: 20px;
 }
 
+.website-blocking-card {
+    margin-top: 20px;
+}
+
+.website-bridge-status {
+    margin: 12px 0;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+.website-bridge-status.unavailable {
+    color: var(--danger);
+}
+
+.website-add-row {
+    display: grid;
+    grid-template-columns: auto minmax(180px, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.website-install-note {
+    margin-bottom: 14px;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    line-height: 1.6;
+}
+
+.website-install-note code {
+    color: var(--text-primary);
+}
+
+.website-list-item .app-name {
+    overflow-wrap: anywhere;
+}
+
 .app-manage-card {
     min-height: 400px;
     display: flex;
@@ -1190,7 +1227,7 @@ body {
    ========================================================================== */
 .summary-overview-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: 14px;
     margin-bottom: 24px;
 }
@@ -1383,6 +1420,9 @@ body {
         grid-template-columns: 1fr;
     }
     .apps-overview {
+        grid-template-columns: 1fr;
+    }
+    .website-add-row {
         grid-template-columns: 1fr;
     }
     .guide-app-categories,

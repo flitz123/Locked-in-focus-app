@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::keybd_event;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE,
 };
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 use winreg::RegKey;
@@ -27,7 +27,10 @@ use winreg::RegKey;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 fn to_wide_null(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn wide_slice_to_string(slice: &[u16]) -> String {
@@ -138,6 +141,21 @@ pub fn get_foreground_window() -> Option<ActiveWindowInfo> {
                     proc_name = matcher::normalize_name(&exe_name);
                     break;
                 }
+            }
+        }
+
+        pub fn close_foreground_window(expected_pid: u32) -> bool {
+            if expected_pid == 0 {
+                return false;
+            }
+            unsafe {
+                let hwnd = GetForegroundWindow();
+                if hwnd.is_null() {
+                    return false;
+                }
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                pid == expected_pid && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
             }
         }
 
@@ -315,7 +333,11 @@ pub fn activate_app(app_name_or_process: &str) -> bool {
     false
 }
 
-fn terminate_pid_tree(pid: u32, protected_pids: &[u32], protected_set_names: &HashMap<u32, String>) -> bool {
+fn terminate_pid_tree(
+    pid: u32,
+    protected_pids: &[u32],
+    protected_set_names: &HashMap<u32, String>,
+) -> bool {
     if pid == 0 || pid == std::process::id() || protected_pids.contains(&pid) {
         return false;
     }
@@ -445,6 +467,13 @@ pub fn launch_app(app_name_or_path: &str) -> bool {
         return false;
     }
 
+    if app_name_or_path
+        .to_ascii_lowercase()
+        .starts_with("shell:appsfolder\\")
+    {
+        return shell_open(app_name_or_path);
+    }
+
     if Path::new(app_name_or_path).exists() {
         if shell_open(app_name_or_path) {
             return true;
@@ -538,13 +567,30 @@ pub fn scan_installed_apps() -> Vec<AppInfo> {
     }
 
     // 2. Built-in Windows apps
-    let system32 = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string()))
-        .join("System32");
+    let system32 =
+        PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string()))
+            .join("System32");
     let builtins = [
-        ("Notepad", system32.join("notepad.exe"), "Productivity & Development"),
-        ("Calculator", system32.join("calc.exe"), "Productivity & Development"),
-        ("Paint", system32.join("mspaint.exe"), "Media, Design & Games"),
-        ("Command Prompt", system32.join("cmd.exe"), "Productivity & Development"),
+        (
+            "Notepad",
+            system32.join("notepad.exe"),
+            "Productivity & Development",
+        ),
+        (
+            "Calculator",
+            system32.join("calc.exe"),
+            "Productivity & Development",
+        ),
+        (
+            "Paint",
+            system32.join("mspaint.exe"),
+            "Media, Design & Games",
+        ),
+        (
+            "Command Prompt",
+            system32.join("cmd.exe"),
+            "Productivity & Development",
+        ),
         (
             "PowerShell",
             system32.join("WindowsPowerShell\\v1.0\\powershell.exe"),
@@ -579,12 +625,18 @@ pub fn scan_installed_apps() -> Vec<AppInfo> {
 
     // 4. Registry Uninstall keys
     let reg_roots = [
-        (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
         (
             HKEY_LOCAL_MACHINE,
             r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
         ),
-        (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
     ];
     for (hive, subkey_path) in reg_roots {
         if let Ok(root_key) = RegKey::predef(hive).open_subkey_with_flags(subkey_path, KEY_READ) {
@@ -711,6 +763,51 @@ pub fn scan_installed_apps() -> Vec<AppInfo> {
             publisher: "Active Application".to_string(),
             category: None,
         });
+    }
+
+    // Enumerate packaged Windows apps, which do not have traditional install entries.
+    if let Ok(output) = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        if output.status.success() {
+            let json = String::from_utf8_lossy(&output.stdout);
+            let parsed: Result<serde_json::Value, _> = serde_json::from_str(&json);
+            if let Ok(value) = parsed {
+                let entries = value.as_array().cloned().unwrap_or_else(|| vec![value]);
+                for entry in entries {
+                    let name = entry
+                        .get("Name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let app_id = entry
+                        .get("AppID")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if name.is_empty() || app_id.is_empty() {
+                        continue;
+                    }
+                    apps.push(AppInfo {
+                        name: name.to_string(),
+                        app_type: "Windows Packaged Application".to_string(),
+                        executable: format!("shell:AppsFolder\\{app_id}"),
+                        path: app_id.to_string(),
+                        publisher: "Windows App Package".to_string(),
+                        category: None,
+                    });
+                }
+            }
+        }
     }
 
     apps

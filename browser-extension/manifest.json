@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Locked-In Website Guard",
+  "version": "1.0.0",
+  "description": "Enforces the website block list from the local Locked-In Focus app during active sessions.",
+  "permissions": [
+    "declarativeNetRequest",
+    "tabs",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:43871/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "action": {
+    "default_title": "Locked-In Website Guard"
+  }
+}

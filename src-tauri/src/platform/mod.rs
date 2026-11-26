@@ -19,6 +19,9 @@ pub trait PlatformBackend: Send + Sync {
     ) -> bool;
     fn kill_process(&self, app_name_or_process: &str, protected_pids: &[u32]) -> bool;
     fn kill_process_by_pid(&self, pid: u32, protected_pids: &[u32]) -> bool;
+    fn close_foreground_window(&self, _pid: u32) -> bool {
+        false
+    }
     fn launch_app(&self, app_name_or_path: &str) -> bool;
     fn scan_installed_apps(&self) -> Vec<AppInfo>;
 }
@@ -111,6 +114,16 @@ impl PlatformBackend for SystemPlatform {
         false
     }
 
+    fn close_foreground_window(&self, pid: u32) -> bool {
+        #[cfg(target_os = "windows")]
+        return windows::close_foreground_window(pid);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
     fn launch_app(&self, app_name_or_path: &str) -> bool {
         #[cfg(target_os = "windows")]
         return windows::launch_app(app_name_or_path);
@@ -157,6 +170,13 @@ pub fn is_process_running_in_list(
                 }
                 return true;
             }
+        }
+        if matches!(
+            proc_lower.as_str(),
+            "applicationframehost" | "msedge" | "chrome" | "brave" | "firefox"
+        ) && crate::matcher::title_matches_app(&title_lower, app_name_or_process)
+        {
+            return true;
         }
     }
     false
@@ -235,9 +255,8 @@ pub fn is_protected_process_name(name: &str) -> bool {
 
 pub fn get_ancestor_pids_via_sysinfo(pid: u32) -> Vec<u32> {
     use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
-    let mut sys = System::new_with_specifics(
-        RefreshKind::new().with_processes(ProcessRefreshKind::new()),
-    );
+    let mut sys =
+        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
 
     let mut parents = Vec::new();

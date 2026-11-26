@@ -241,7 +241,7 @@
                     </div>
                     <div class="guide-note">
                         <i class="fas fa-info-circle"></i>
-                        <p>Each app belongs to one category at a time. Blocked takes priority: an app marked blocked is not allowed even if you try to select or allow it. Closing a selected app does not automatically relaunch it.</p>
+                        <p>Each app belongs to one category at a time. Blocked takes priority: an app marked blocked is not allowed even if you try to select or allow it. If a selected app closes, Locked-In attempts to relaunch it.</p>
                     </div>
                     <button class="btn btn-outline guide-action" id="guideAppsBtn" data-nav-target="nav-apps">
                         <i class="fas fa-cubes"></i> Manage apps
@@ -259,7 +259,7 @@
                     <div class="guide-grid guide-modes">
                         <article class="guide-card guide-mode-aggressive">
                             <div class="guide-card-title"><i class="fas fa-shield-alt"></i><h4>Aggressive</h4></div>
-                            <p>Closes apps outside your Selected and Allowed lists, then returns focus to a permitted app. Blocked apps are closed. Best when you want firm, automatic enforcement.</p>
+                            <p>Closes apps outside your Selected and Allowed lists, then returns focus to a permitted app. Blocked apps are closed. Keep Locked-In running for enforcement.</p>
                         </article>
                         <article class="guide-card guide-mode-moderate">
                             <div class="guide-card-title"><i class="fas fa-hand-paper"></i><h4>Moderate</h4></div>
@@ -361,6 +361,31 @@
                         <div class="app-list" id="blockedAppsListManage">
                             <div class="no-apps">No blocked applications</div>
                         </div>
+                    </div>
+                </div>
+
+                <div class="card website-blocking-card">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <i class="fas fa-globe text-warning"></i>
+                            <h3>Blocked Websites</h3>
+                        </div>
+                        <span class="app-count badge-danger" id="blockedWebsitesCount">0 sites</span>
+                    </div>
+                    <p class="card-desc">Blocked sites are closed in Chrome and Edge during a focus session. Install the companion extension and keep Locked-In running for enforcement.</p>
+                    <div class="website-bridge-status" id="websiteBridgeStatus" role="status">Checking local browser bridge…</div>
+                    <div class="website-add-row">
+                        <label for="blockedWebsiteInput">Website URL</label>
+                        <input type="url" id="blockedWebsiteInput" class="form-control" placeholder="https://example.com">
+                        <button class="btn btn-danger" id="addBlockedWebsiteBtn">
+                            <i class="fas fa-ban"></i> Block Website
+                        </button>
+                    </div>
+                    <div class="website-install-note">
+                        <strong>Browser setup:</strong> In Chrome or Edge, open <code>chrome://extensions</code> or <code>edge://extensions</code>, enable Developer mode, choose <strong>Load unpacked</strong>, and select <code id="browserExtensionPath">browser-extension</code>.
+                    </div>
+                    <div class="app-list" id="blockedWebsitesList">
+                        <div class="no-apps">No blocked websites</div>
                     </div>
                 </div>
             </section>

@@ -116,6 +116,10 @@ pub struct SessionSummary {
     pub end_time: u64,
     pub total_duration: u64,
     pub focused_time: u64,
+    #[serde(default)]
+    pub selected_apps_time: u64,
+    #[serde(default)]
+    pub allowed_apps_time: u64,
     pub distracted_time: u64,
     pub blocked_attempts: u64,
     pub productivity: u64,
@@ -142,6 +146,8 @@ pub struct AppLists {
     pub selected_apps: Vec<String>,
     pub allowed_apps: Vec<String>,
     pub blocked_apps: Vec<String>,
+    #[serde(default)]
+    pub blocked_websites: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -154,6 +160,10 @@ pub struct RawPersistedData {
     #[serde(default)]
     pub blocked_apps: Vec<Value>,
     #[serde(default)]
+    pub blocked_websites: Vec<String>,
+    #[serde(default)]
+    pub app_launch_targets: std::collections::HashMap<String, String>,
+    #[serde(default)]
     pub session_stats: Vec<SessionSummary>,
     #[serde(default)]
     pub settings: Option<FocusSettings>,
@@ -165,8 +175,20 @@ pub struct PersistedData {
     pub selected_apps: Vec<String>,
     pub allowed_apps: Vec<String>,
     pub blocked_apps: Vec<String>,
+    #[serde(default)]
+    pub blocked_websites: Vec<String>,
+    #[serde(default)]
+    pub app_launch_targets: std::collections::HashMap<String, String>,
     pub session_stats: Vec<SessionSummary>,
     pub settings: FocusSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebsiteBridgeStatus {
+    pub available: bool,
+    pub endpoint: String,
+    pub extension_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
