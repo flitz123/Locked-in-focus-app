@@ -1,4 +1,5 @@
-const { ipcRenderer } = require('electron');
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 
 class FocusAppRenderer {
     constructor() {
@@ -23,7 +24,7 @@ class FocusAppRenderer {
         };
 
         this.initializeEventListeners();
-        this.setupIpcListeners();
+        this.setupTauriListeners();
         this.loadInitialData();
     }
 
@@ -69,7 +70,7 @@ class FocusAppRenderer {
 
         // Category Filter Pills
         document.querySelectorAll('.filter-pill').forEach(pill => {
-            pill.addEventListener('click', (e) => {
+            pill.addEventListener('click', () => {
                 document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
                 pill.classList.add('active');
                 this.activeCategoryFilter = pill.dataset.category;
@@ -162,7 +163,7 @@ class FocusAppRenderer {
         }
 
         document.querySelectorAll('.pkg-tab').forEach(tab => {
-            tab.addEventListener('click', (e) => {
+            tab.addEventListener('click', () => {
                 document.querySelectorAll('.pkg-tab').forEach(t => t.classList.remove('active'));
                 tab.classList.add('active');
                 this.activePackageTab = tab.dataset.tab;
@@ -224,32 +225,53 @@ class FocusAppRenderer {
         if (denyAppBtn) denyAppBtn.addEventListener('click', () => this.handleAppApproval(false));
     }
 
-    setupIpcListeners() {
-        ipcRenderer.on('session-update', (event, data) => {
-            this.handleSessionUpdate(data);
+    async setupTauriListeners() {
+        await listen('session-update', (event) => {
+            this.handleSessionUpdate(event.payload);
         });
 
-        ipcRenderer.on('focus-update', (event, data) => {
-            this.updateFocusDisplay(data);
+        await listen('focus-update', (event) => {
+            this.updateFocusDisplay(event.payload);
         });
 
-        ipcRenderer.on('session-summary', (event, summary) => {
-            this.showSessionSummary(summary);
+        await listen('session-summary', (event) => {
+            this.showSessionSummary(event.payload);
         });
 
-        ipcRenderer.on('app-approval-request', (event, data) => {
-            this.showAppApprovalModal(data);
+        await listen('app-approval-request', (event) => {
+            this.showAppApprovalModal(event.payload);
         });
 
-        ipcRenderer.on('desktop-notification', (event, notif) => {
+        await listen('desktop-notification', (event) => {
+            const notif = event.payload || {};
             this.showNotification(notif.body || notif.title, notif.type || 'info');
         });
+
+        // Tauri native drag-and-drop provides absolute filesystem paths
+        try {
+            const webviewApi = window.__TAURI__.webview;
+            if (webviewApi && typeof webviewApi.getCurrentWebview === 'function') {
+                await webviewApi.getCurrentWebview().onDragDropEvent((event) => {
+                    const modal = document.getElementById('fileUploadModal');
+                    if (!modal || modal.style.display !== 'flex') return;
+                    if (event.payload && event.payload.type === 'drop' && Array.isArray(event.payload.paths)) {
+                        for (const filePath of event.payload.paths) {
+                            if (!this.selectedUploadFiles.includes(filePath)) {
+                                this.selectedUploadFiles.push(filePath);
+                            }
+                        }
+                        this.renderUploadedFilesList();
+                    }
+                });
+            }
+        } catch (err) {
+            console.warn('Drag-drop listener unavailable:', err);
+        }
     }
 
     async loadInitialData() {
         try {
-            // Load saved settings
-            const settings = await ipcRenderer.invoke('get-settings');
+            const settings = await invoke('get_settings');
             if (settings) {
                 const intervalEl = document.getElementById('checkInterval');
                 if (intervalEl && settings.checkInterval) intervalEl.value = settings.checkInterval;
@@ -264,17 +286,14 @@ class FocusAppRenderer {
                 if (autoEl && settings.autoStart !== undefined) autoEl.checked = settings.autoStart;
             }
 
-            // Load app lists
-            const appLists = await ipcRenderer.invoke('get-app-lists');
+            const appLists = await invoke('get_app_lists');
             this.selectedApps = new Set(appLists.selectedApps || []);
             this.allowedApps = new Set(appLists.allowedApps || []);
             this.blockedApps = new Set(appLists.blockedApps || []);
 
-            // Load session history stats
-            this.sessionStats = (await ipcRenderer.invoke('get-session-stats')) || [];
+            this.sessionStats = (await invoke('get_session_stats')) || [];
 
-            // Load session status
-            const status = await ipcRenderer.invoke('get-session-status');
+            const status = await invoke('get_session_status');
             this.sessionActive = !!status.active;
             this.currentSession = status.session || null;
 
@@ -286,11 +305,9 @@ class FocusAppRenderer {
 
             this.updateUI();
 
-            // Perform initial app scan in background for instant availability
             setTimeout(() => {
                 this.scanApps(true);
             }, 500);
-
         } catch (error) {
             console.error('Error loading initial data:', error);
         }
@@ -333,7 +350,7 @@ class FocusAppRenderer {
         if (!requestId) return;
 
         try {
-            const result = await ipcRenderer.invoke('handle-app-approval', requestId, approved);
+            const result = await invoke('handle_app_approval', { requestId, approved });
             if (!result || !result.success) {
                 this.showNotification(
                     `Could not process the app access request: ${result ? result.error : 'Unknown error'}`,
@@ -342,7 +359,7 @@ class FocusAppRenderer {
             }
         } catch (error) {
             console.error('Error handling app access request:', error);
-            this.showNotification(`Could not process the app access request: ${error.message}`, 'error');
+            this.showNotification(`Could not process the app access request: ${error}`, 'error');
         }
     }
 
@@ -392,22 +409,22 @@ class FocusAppRenderer {
 
         const sessionNameInput = document.getElementById('sessionName');
         const sessionName = (sessionNameInput && sessionNameInput.value.trim()) || 'Deep Focus Session';
-        const checkInterval = parseInt(document.getElementById('checkInterval') ? document.getElementById('checkInterval').value : 1500) || 1500;
+        const checkInterval = parseInt(document.getElementById('checkInterval') ? document.getElementById('checkInterval').value : 1500, 10) || 1500;
         const focusMode = document.getElementById('focusMode') ? document.getElementById('focusMode').value : 'moderate';
         const notifications = document.getElementById('notifications') ? document.getElementById('notifications').checked : true;
         const autoStart = document.getElementById('autoStart') ? document.getElementById('autoStart').checked : false;
 
         const settings = {
             name: sessionName,
-            checkInterval: checkInterval,
-            focusMode: focusMode,
-            notifications: notifications,
-            autoStart: autoStart
+            checkInterval,
+            focusMode,
+            notifications,
+            autoStart
         };
 
         try {
             this.showNotification('Starting focus session and bringing selected apps to front...', 'info');
-            const result = await ipcRenderer.invoke('start-session', settings);
+            const result = await invoke('start_session', { settings });
 
             if (result.success) {
                 this.sessionActive = true;
@@ -425,14 +442,14 @@ class FocusAppRenderer {
                 this.showNotification(`Could not start session: ${result.error}`, 'error');
             }
         } catch (error) {
-            this.showNotification(`Error starting session: ${error.message}`, 'error');
+            this.showNotification(`Error starting session: ${error}`, 'error');
         }
     }
 
     async stopSession() {
         try {
             this.showNotification('Ending focus session and preparing summary brief...', 'info');
-            const result = await ipcRenderer.invoke('stop-session');
+            const result = await invoke('stop_session');
 
             if (result.success) {
                 this.sessionActive = false;
@@ -443,14 +460,13 @@ class FocusAppRenderer {
                 if (result.summary) {
                     this.showSessionSummary(result.summary);
                 }
-                // Refresh session stats
-                this.sessionStats = (await ipcRenderer.invoke('get-session-stats')) || [];
+                this.sessionStats = (await invoke('get_session_stats')) || [];
                 this.loadSessionHistory();
             } else {
                 this.showNotification(`Failed to end session: ${result.error}`, 'error');
             }
         } catch (error) {
-            this.showNotification(`Error stopping session: ${error.message}`, 'error');
+            this.showNotification(`Error stopping session: ${error}`, 'error');
         }
     }
 
@@ -515,14 +531,13 @@ class FocusAppRenderer {
         const distractedTime = summary.distractedTime || 0;
         const totalDuration = summary.totalDuration || (focusedTime + distractedTime);
         const blockedAttempts = summary.blockedAttempts || 0;
-        const productivity = summary.productivity !== undefined ? summary.productivity : 
+        const productivity = summary.productivity !== undefined ? summary.productivity :
             (totalDuration > 0 ? Math.round((focusedTime / totalDuration) * 100) : 100);
 
         const distractionDetails = summary.distractionDetails || [];
         const appUsageBreakdown = summary.appUsageBreakdown || [];
 
         content.innerHTML = `
-            <!-- Top Metric Cards -->
             <div class="summary-overview-grid">
                 <div class="summary-metric-card">
                     <div class="metric-val text-info">${this.formatTime(totalDuration)}</div>
@@ -542,7 +557,6 @@ class FocusAppRenderer {
                 </div>
             </div>
 
-            <!-- Distraction & Unauthorized Access Attempts Breakdown -->
             <div class="summary-section">
                 <h4><i class="fas fa-shield-virus text-danger"></i> Blocked & Non-Selected App Attempts (${blockedAttempts} total attempts)</h4>
                 ${distractionDetails.length > 0 ? `
@@ -557,7 +571,7 @@ class FocusAppRenderer {
                         <tbody>
                             ${distractionDetails.map(d => `
                                 <tr>
-                                    <td><strong>${d.appName}</strong></td>
+                                    <td><strong>${this.escapeHtml(d.appName)}</strong></td>
                                     <td><span class="badge-danger app-count">${d.attempts} attempts</span></td>
                                     <td class="text-danger">${this.formatTime(d.timeSpent)}</td>
                                 </tr>
@@ -571,7 +585,6 @@ class FocusAppRenderer {
                 `}
             </div>
 
-            <!-- App Usage Breakdown -->
             <div class="summary-section">
                 <h4><i class="fas fa-chart-bar text-primary"></i> Application Focus Breakdown</h4>
                 ${appUsageBreakdown.length > 0 ? `
@@ -588,7 +601,7 @@ class FocusAppRenderer {
                                 const share = focusedTime > 0 ? Math.round((u.timeSpent / focusedTime) * 100) : 0;
                                 return `
                                     <tr>
-                                        <td><strong>${u.appName}</strong></td>
+                                        <td><strong>${this.escapeHtml(u.appName)}</strong></td>
                                         <td class="text-success">${this.formatTime(u.timeSpent)}</td>
                                         <td>${share}%</td>
                                     </tr>
@@ -611,9 +624,9 @@ class FocusAppRenderer {
 
     async scanApps(silent = false) {
         try {
-            if (!silent) this.showNotification('Performing deep scan of PC (Installed, Office 365, PWAs, Registry)...', 'info');
+            if (!silent) this.showNotification('Performing deep scan of system (Installed apps, Office, PWAs, running apps)...', 'info');
 
-            const result = await ipcRenderer.invoke('scan-apps');
+            const result = await invoke('scan_apps');
             if (result.success && Array.isArray(result.apps)) {
                 this.detectedApps = result.apps;
                 if (!silent) this.showNotification(`Deep scan complete: Discovered ${result.apps.length} applications!`, 'success');
@@ -622,7 +635,7 @@ class FocusAppRenderer {
                 if (!silent) this.showNotification(`Scan error: ${result.error}`, 'error');
             }
         } catch (error) {
-            if (!silent) this.showNotification(`Error during scan: ${error.message}`, 'error');
+            if (!silent) this.showNotification(`Error during scan: ${error}`, 'error');
         }
     }
 
@@ -684,7 +697,6 @@ class FocusAppRenderer {
             `;
         }).join('');
 
-        // Attach action click listeners
         container.querySelectorAll('.add-app-action-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const targetBtn = e.target.closest('.add-app-action-btn');
@@ -697,16 +709,12 @@ class FocusAppRenderer {
 
     async addAppToCategory(appName, category, appType = 'User Added') {
         try {
-            const result = await ipcRenderer.invoke('add-app-manually', appName, category, appType);
+            const result = await invoke('add_app_manually', { appName, category, appType });
             if (result.success) {
-                // Update local sets
-                this.selectedApps.delete(appName);
-                this.allowedApps.delete(appName);
-                this.blockedApps.delete(appName);
-
-                if (category === 'selected') this.selectedApps.add(appName);
-                else if (category === 'allowed') this.allowedApps.add(appName);
-                else if (category === 'blocked') this.blockedApps.add(appName);
+                const lists = await invoke('get_app_lists');
+                this.selectedApps = new Set(lists.selectedApps || []);
+                this.allowedApps = new Set(lists.allowedApps || []);
+                this.blockedApps = new Set(lists.blockedApps || []);
 
                 this.showNotification(`Added "${appName}" to ${category} applications`, 'success');
                 this.updateUI();
@@ -716,17 +724,19 @@ class FocusAppRenderer {
                 this.showNotification(`Could not add app: ${result.error}`, 'error');
             }
         } catch (error) {
-            this.showNotification(`Error: ${error.message}`, 'error');
+            this.showNotification(`Error: ${error}`, 'error');
         }
     }
 
     async removeAppFromCategory(appName) {
         try {
-            const result = await ipcRenderer.invoke('remove-app', appName);
+            const result = await invoke('remove_app', { appName });
             if (result.success) {
-                this.selectedApps.delete(appName);
-                this.allowedApps.delete(appName);
-                this.blockedApps.delete(appName);
+                const lists = await invoke('get_app_lists');
+                this.selectedApps = new Set(lists.selectedApps || []);
+                this.allowedApps = new Set(lists.allowedApps || []);
+                this.blockedApps = new Set(lists.blockedApps || []);
+
                 this.showNotification(`Removed "${appName}"`, 'info');
                 this.updateUI();
                 this.filterDetectedApps(document.getElementById('searchApps') ? document.getElementById('searchApps').value : '');
@@ -735,7 +745,7 @@ class FocusAppRenderer {
                 this.showNotification(`Error removing app: ${result.error}`, 'error');
             }
         } catch (error) {
-            this.showNotification(`Error: ${error.message}`, 'error');
+            this.showNotification(`Error: ${error}`, 'error');
         }
     }
 
@@ -777,16 +787,11 @@ class FocusAppRenderer {
 
     async openNativeFileDialog() {
         try {
-            const result = await ipcRenderer.invoke('show-open-dialog', {
-                title: 'Select Application Executable or Shortcut',
-                properties: ['openFile', 'multiSelections'],
-                filters: [
-                    { name: 'Application Files', extensions: ['exe', 'lnk', 'bat', 'cmd', 'app'] },
-                    { name: 'All Files', extensions: ['*'] }
-                ]
+            const result = await invoke('show_open_dialog', {
+                title: 'Select Application Executable or Shortcut'
             });
 
-            if (!result.canceled && result.filePaths && result.filePaths.length > 0) {
+            if (result && !result.canceled && result.filePaths && result.filePaths.length > 0) {
                 for (const filePath of result.filePaths) {
                     if (!this.selectedUploadFiles.includes(filePath)) {
                         this.selectedUploadFiles.push(filePath);
@@ -849,7 +854,7 @@ class FocusAppRenderer {
 
         for (const filePath of this.selectedUploadFiles) {
             try {
-                const res = await ipcRenderer.invoke('add-app-from-file', filePath, category);
+                const res = await invoke('add_app_from_file', { filePath, category });
                 if (res.success && res.app) {
                     await this.addAppToCategory(res.app.name, category, res.app.type);
                 } else {
@@ -879,13 +884,13 @@ class FocusAppRenderer {
         if (listEl) listEl.innerHTML = '<div class="no-apps" style="grid-column: 1 / -1;"><i class="fas fa-spinner fa-spin"></i> Scanning system software and packages...</div>';
 
         try {
-            const result = await ipcRenderer.invoke('browse-system-apps');
+            const result = await invoke('browse_system_apps');
             if (result.success && Array.isArray(result.apps)) {
                 this.detectedApps = result.apps;
                 this.filterPackageList(document.getElementById('searchPackages') ? document.getElementById('searchPackages').value : '');
             }
         } catch (error) {
-            if (listEl) listEl.innerHTML = `<div class="no-apps" style="grid-column: 1 / -1;">Error browsing system: ${error.message}</div>`;
+            if (listEl) listEl.innerHTML = `<div class="no-apps" style="grid-column: 1 / -1;">Error browsing system: ${this.escapeHtml(String(error))}</div>`;
         }
     }
 
@@ -955,7 +960,7 @@ class FocusAppRenderer {
                             <span class="hist-stat-val text-warning">${prod}%</span>
                             <span class="hist-stat-lbl">Productivity</span>
                         </div>
-                        <button class="btn btn-sm btn-primary view-session-summary-btn" data-session-id="${session.sessionId}">
+                        <button class="btn btn-sm btn-primary view-session-summary-btn" data-session-id="${this.escapeHtml(session.sessionId)}">
                             <i class="fas fa-file-alt"></i> View Brief
                         </button>
                     </div>
@@ -979,14 +984,12 @@ class FocusAppRenderer {
     // ==========================================
 
     updateUI() {
-        // Controls
         const startBtn = document.getElementById('startSessionBtn');
         if (startBtn) startBtn.disabled = this.sessionActive;
 
         const stopBtn = document.getElementById('stopSessionBtn');
         if (stopBtn) stopBtn.disabled = !this.sessionActive;
 
-        // Status pill & badge
         const indicator = document.getElementById('statusIndicator');
         const statusText = document.getElementById('statusText');
         const sidebarPill = document.getElementById('sidebarStatusPill');
@@ -1004,7 +1007,6 @@ class FocusAppRenderer {
             if (sidebarStatusText) sidebarStatusText.textContent = 'Idle';
         }
 
-        // Top counts
         const selCountEl = document.getElementById('selectedAppsCount');
         if (selCountEl) selCountEl.textContent = this.selectedApps.size;
 
@@ -1014,23 +1016,19 @@ class FocusAppRenderer {
         const totSessEl = document.getElementById('totalSessions');
         if (totSessEl) totSessEl.textContent = this.sessionStats.length;
 
-        // Average productivity
         const avgProd = this.sessionStats.length > 0
             ? Math.round(this.sessionStats.reduce((sum, s) => sum + (s.productivity || 0), 0) / this.sessionStats.length)
             : 0;
         const prodScoreEl = document.getElementById('productivityScore');
         if (prodScoreEl) prodScoreEl.textContent = `${avgProd}%`;
 
-        // Render dashboard lists
         this.renderCategoryList(Array.from(this.selectedApps), 'selectedAppsList');
         this.renderCategoryList(Array.from(this.blockedApps), 'blockedAppsList');
 
-        // Render manage lists
         this.renderCategoryList(Array.from(this.selectedApps), 'selectedAppsListManage');
         this.renderCategoryList(Array.from(this.allowedApps), 'allowedAppsList');
         this.renderCategoryList(Array.from(this.blockedApps), 'blockedAppsListManage');
 
-        // Headers
         const selHdr = document.getElementById('selectedAppsCountHeader');
         if (selHdr) selHdr.textContent = `${this.selectedApps.size} apps`;
 
@@ -1122,7 +1120,7 @@ class FocusAppRenderer {
         if (!this.lastToastTimes) this.lastToastTimes = new Map();
         const lastTime = this.lastToastTimes.get(message) || 0;
         if (now - lastTime < 3000) {
-            return; // Ignore duplicate toast within 3s
+            return;
         }
         this.lastToastTimes.set(message, now);
 
@@ -1131,7 +1129,7 @@ class FocusAppRenderer {
 
         const toast = document.createElement('div');
         toast.className = `app-toast toast-${type}`;
-        
+
         let icon = 'info-circle';
         if (type === 'success') icon = 'check-circle';
         if (type === 'error') icon = 'exclamation-circle';
@@ -1184,7 +1182,7 @@ class FocusAppRenderer {
     async clearAllData() {
         if (confirm('Are you sure you want to reset and clear all data, lists, and session history?')) {
             try {
-                await ipcRenderer.invoke('clear-all-data');
+                await invoke('clear_all_data');
                 this.selectedApps.clear();
                 this.allowedApps.clear();
                 this.blockedApps.clear();
@@ -1193,7 +1191,7 @@ class FocusAppRenderer {
                 this.updateUI();
                 this.loadSessionHistory();
             } catch (err) {
-                this.showNotification(`Error: ${err.message}`, 'error');
+                this.showNotification(`Error: ${err}`, 'error');
             }
         }
     }
@@ -1207,16 +1205,28 @@ class FocusAppRenderer {
             exportedAt: new Date().toISOString()
         };
 
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `locked-in-focus-backup-${new Date().toISOString().split('T')[0]}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        this.showNotification('Data exported to JSON file', 'success');
+        const jsonContent = JSON.stringify(data, null, 2);
+        const defaultName = `locked-in-focus-backup-${new Date().toISOString().split('T')[0]}.json`;
+
+        try {
+            const res = await invoke('export_session_data', { jsonContent, defaultName });
+            if (res && res.success) {
+                this.showNotification('Data exported to JSON file', 'success');
+            } else if (res && res.error && res.error !== 'Export canceled') {
+                this.showNotification(`Export error: ${res.error}`, 'error');
+            }
+        } catch (err) {
+            const blob = new Blob([jsonContent], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = defaultName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            this.showNotification('Data exported to JSON file', 'success');
+        }
     }
 
     async saveSettings() {
@@ -1227,19 +1237,18 @@ class FocusAppRenderer {
 
         const settings = { checkInterval, focusMode, notifications, autoStart };
         try {
-            const res = await ipcRenderer.invoke('save-settings', settings);
+            const res = await invoke('save_settings', { settings });
             if (res && res.success) {
                 this.showNotification('Preferences & Focus Engine settings saved successfully!', 'success');
             } else {
                 this.showNotification(`Error saving settings: ${res ? res.error : 'Unknown error'}`, 'error');
             }
         } catch (err) {
-            this.showNotification(`Error: ${err.message}`, 'error');
+            this.showNotification(`Error: ${err}`, 'error');
         }
     }
 }
 
-// Initialize on DOM load
 document.addEventListener('DOMContentLoaded', () => {
     window.focusApp = new FocusAppRenderer();
 });

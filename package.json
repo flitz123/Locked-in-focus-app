@@ -1,69 +1,25 @@
 {
     "name": "locked-in-focus-app",
     "version": "1.0.0",
-    "description": "A focus application that helps users stay productive by locking them into selected applications",
-    "main": "main.js",
+    "description": "A cross-platform focus application built with Rust and Tauri that helps users stay productive by locking them into selected applications",
     "scripts": {
-        "start": "electron .",
-        "dev": "electron . --dev",
-        "test": "node --test",
-        "build": "electron-builder",
-        "build-win": "electron-builder --win nsis",
-        "pack": "electron-builder --dir"
+        "tauri": "tauri",
+        "dev": "tauri dev",
+        "start": "tauri dev",
+        "build": "tauri build",
+        "test": "cargo test --manifest-path src-tauri/Cargo.toml"
     },
     "keywords": [
-        "electron",
+        "tauri",
+        "rust",
         "focus",
         "productivity",
-        "time-management"
+        "time-management",
+        "cross-platform"
     ],
     "author": "Mumo",
     "license": "MIT",
     "devDependencies": {
-        "electron": "^22.0.0",
-        "electron-builder": "^24.0.0"
-    },
-    "dependencies": {
-        "glob": "^10.0.0"
-    },
-    "build": {
-        "appId": "com.Mumo.lockedinfocus",
-        "productName": "Locked-In Focus",
-        "directories": {
-            "output": "dist"
-        },
-        "files": [
-            "**/*",
-            "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
-            "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
-            "!**/node_modules/*.d.ts",
-            "!**/node_modules/.bin",
-            "!**/*.{iml,o,hprof,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}",
-            "!.editorconfig",
-            "!**/._*",
-            "!**/{.DS_Store,.git,.hg,.svn,CVS,RCS,SCCS,.gitignore,.gitattributes}",
-            "!**/{__pycache__,thumbs.db,.flowconfig,.idea,.vs,.nyc_output}",
-            "!**/{appveyor.yml,.travis.yml,circle.yml}",
-            "!**/{npm-debug.log,yarn.lock,.yarn-integrity,.yarn-metadata.json}"
-        ],
-        "win": {
-            "target": "nsis",
-            "icon": "assets/icon.ico"
-        },
-        "nsis": {
-            "oneClick": false,
-            "allowToChangeInstallationDirectory": true,
-            "createDesktopShortcut": true,
-            "createStartMenuShortcut": true,
-            "shortcutName": "Locked-In Focus"
-        },
-        "mac": {
-            "target": "dmg",
-            "icon": "assets/icon.icns"
-        },
-        "linux": {
-            "target": "AppImage",
-            "icon": "assets/icon.png"
-        }
+        "@tauri-apps/cli": "^2.12.6"
     }
 }

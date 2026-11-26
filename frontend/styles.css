@@ -993,7 +993,7 @@ body {
 
 .custom-checkbox input:checked + .checkmark::after {
     content: '\f00c';
-    font-family: 'Font Awesome 5 Free';
+    font-family: 'Font Awesome 6 Free', 'Font Awesome 5 Free';
     font-weight: 900;
     color: white;
     font-size: 10px;

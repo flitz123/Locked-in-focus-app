@@ -1,0 +1,46 @@
+[package]
+name = "locked-in-focus"
+version = "1.0.0"
+description = "A cross-platform focus application that helps users stay productive by locking them into selected applications"
+authors = ["Mumo"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "locked_in_focus_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread"] }
+sysinfo = "0.32"
+dirs = "5"
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+] }
+winreg = "0.52"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
+libc = "0.2"
